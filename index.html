@@ -481,6 +481,7 @@
         <input type="file" id="import-file" accept="application/json,.json" hidden />
         <span class="note">Your board is saved automatically in this browser.</span>
         <span class="spacer"></span>
+        <button class="btn danger" id="empty-btn" type="button">Empty</button>
         <button class="btn danger" id="start-over-btn" type="button">Start over</button>
       </div>
 
@@ -538,7 +539,7 @@
     <div class="modal-backdrop" id="modal-backdrop">
       <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
         <h2 id="modal-title">Start over?</h2>
-        <p>This clears your board and brings back the sample figures. If you want to keep your current board, export it first.</p>
+        <p id="modal-text">This clears your board and brings back the sample figures. If you want to keep your current board, export it first.</p>
         <div class="modal-actions">
           <button class="btn" id="modal-cancel" type="button">Cancel</button>
           <button class="btn confirm-danger" id="modal-confirm" type="button">Start over</button>
@@ -1227,23 +1228,44 @@
 
       /* ---------- start over ---------- */
       var backdrop = $("modal-backdrop");
-      $("start-over-btn").addEventListener("click", function () {
+      var modalMode = "sample";
+      function openBoardModal(mode) {
+        modalMode = mode;
+        if (mode === "empty") {
+          $("modal-title").textContent = "Empty the board?";
+          $("modal-text").textContent = "This removes every row so you can start with a blank board. If you want to keep your current board, export it first.";
+          $("modal-confirm").textContent = "Empty board";
+        } else {
+          $("modal-title").textContent = "Start over?";
+          $("modal-text").textContent = "This clears your board and brings back the sample figures. If you want to keep your current board, export it first.";
+          $("modal-confirm").textContent = "Start over";
+        }
         backdrop.classList.add("show");
         $("modal-cancel").focus();
-      });
+      }
+      $("start-over-btn").addEventListener("click", function () { openBoardModal("sample"); });
+      $("empty-btn").addEventListener("click", function () { openBoardModal("empty"); });
       function closeModal() { backdrop.classList.remove("show"); }
       $("modal-cancel").addEventListener("click", closeModal);
       backdrop.addEventListener("click", function (event) {
         if (event.target === backdrop) closeModal();
       });
       $("modal-confirm").addEventListener("click", function () {
-        state = sampleState();
+        if (modalMode === "empty") {
+          var keepCurrency = state.currency;
+          state = sampleState();
+          state.currency = keepCurrency;
+          state.income = [];
+          state.expenses = [];
+        } else {
+          state = sampleState();
+        }
         openPaletteId = null;
         lastDeleted = null;
         closeModal();
         renderAll();
         $("toast-undo").style.display = "none";
-        showToast("Back to the sample figures.");
+        showToast(modalMode === "empty" ? "Board emptied — add your own rows." : "Back to the sample figures.");
         window.scrollTo({ top: 0, behavior: "smooth" });
       });
       document.addEventListener("keydown", function (event) {
@@ -1329,7 +1351,7 @@
         if (first) first.focus();
       }
       function closeFeedback() {
-        if (feedbackSending) return;
+        feedbackSending = false;
         feedbackHandled = true;
         $("feedback-backdrop").classList.remove("show");
         if (feedbackReturnFocus && feedbackReturnFocus.focus) feedbackReturnFocus.focus();
@@ -1367,7 +1389,6 @@
 
       $("feedback-form").addEventListener("submit", function (event) {
         event.preventDefault();
-        if (feedbackSending) return;
         var featureWish = $("feedback-feature").value.trim();
         if (!feedbackRatings.helpful && !feedbackRatings.easy_to_use &&
             !feedbackRatings.covered_needs && !featureWish) {
@@ -1375,39 +1396,27 @@
           return;
         }
         function ratingText(v) { return v ? v + " / 5" : "Not rated"; }
-        feedbackSending = true;
-        var sendBtn = $("feedback-send");
-        sendBtn.disabled = true;
-        sendBtn.textContent = "Sending…";
-        setFeedbackStatus("", false);
+        var payload = {
+          helpful: ratingText(feedbackRatings.helpful),
+          easy_to_use: ratingText(feedbackRatings.easy_to_use),
+          covered_needs: ratingText(feedbackRatings.covered_needs),
+          feature_wish: featureWish || "—",
+          _subject: "Fixed In, Fixed Out — feedback",
+          _captcha: "false",
+          _honey: ""
+        };
+        /* Close right away and send in the background — the visitor
+           never waits on FormSubmit's response. */
+        feedbackHandled = true;
+        closeFeedback();
+        $("toast-undo").style.display = "none";
+        showToast("Thanks for your feedback!");
         fetch(FEEDBACK_ENDPOINT, {
           method: "POST",
+          keepalive: true,
           headers: { "Content-Type": "application/json", "Accept": "application/json" },
-          body: JSON.stringify({
-            helpful: ratingText(feedbackRatings.helpful),
-            easy_to_use: ratingText(feedbackRatings.easy_to_use),
-            covered_needs: ratingText(feedbackRatings.covered_needs),
-            feature_wish: featureWish || "—",
-            _subject: "Fixed In, Fixed Out — feedback"
-          })
-        }).then(function (res) {
-          return res.json().catch(function () { return {}; }).then(function (data) {
-            if (!res.ok || data.success === "false" || data.success === false) {
-              throw new Error("send failed");
-            }
-          });
-        }).then(function () {
-          feedbackSending = false;
-          feedbackHandled = true;
-          $("feedback-form").hidden = true;
-          $("feedback-thanks").hidden = false;
-          $("feedback-done").focus();
-        }).catch(function () {
-          feedbackSending = false;
-          sendBtn.disabled = false;
-          sendBtn.textContent = "Try again";
-          setFeedbackStatus("Sorry, that didn't go through — please check your connection and try again. Your answers are still here.", true);
-        });
+          body: JSON.stringify(payload)
+        }).catch(function () { /* background send: nothing to show */ });
       });
 
       renderAll();
